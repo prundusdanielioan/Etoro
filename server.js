@@ -323,8 +323,8 @@ app.get('/api/profit/total', async (req, res) => {
     const result = await dbGet(
       `SELECT 
         SUM(profit) as total_profit,
-        SUM(suma_inceput) as total_start,
-        SUM(suma_sfarsit) as total_end
+        (SELECT suma_inceput FROM entries ORDER BY year ASC, month ASC, COALESCE(day, 1) ASC LIMIT 1) as total_start,
+        (SELECT suma_inceput FROM entries ORDER BY year ASC, month ASC, COALESCE(day, 1) ASC LIMIT 1) + SUM(profit) as total_end
        FROM entries`
     );
     res.json(result);
