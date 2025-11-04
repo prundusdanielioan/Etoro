@@ -186,9 +186,39 @@ function dbRun(sql, params = []) {
 
 // API Routes
 
-// Get all entries
+// Get all entries with optional filter
 app.get('/api/entries', async (req, res) => {
   try {
+    const { filter, startYear, startMonth, startDay, endYear, endMonth, endDay } = req.query;
+    
+    let whereClause = '';
+    let params = [];
+    
+    if (filter === 'current_month') {
+      const now = new Date();
+      const currentYear = now.getFullYear();
+      const currentMonth = now.getMonth() + 1;
+      whereClause = 'WHERE year = ? AND month = ?';
+      params = [currentYear, currentMonth];
+    } else if (filter === 'last_month') {
+      const now = new Date();
+      const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const lastYear = lastMonth.getFullYear();
+      const lastMonthNum = lastMonth.getMonth() + 1;
+      whereClause = 'WHERE year = ? AND month = ?';
+      params = [lastYear, lastMonthNum];
+    } else if (filter === 'custom' && startYear && startMonth && endYear && endMonth) {
+      // Custom date range filter
+      whereClause = `WHERE (year > ? OR (year = ? AND month > ?) OR (year = ? AND month = ? AND COALESCE(day, 1) >= ?))
+                     AND (year < ? OR (year = ? AND month < ?) OR (year = ? AND month = ? AND COALESCE(day, 1) <= ?))`;
+      params = [
+        parseInt(startYear), parseInt(startYear), parseInt(startMonth),
+        parseInt(startYear), parseInt(startMonth), parseInt(startDay || 1),
+        parseInt(endYear), parseInt(endYear), parseInt(endMonth),
+        parseInt(endYear), parseInt(endMonth), parseInt(endDay || 31)
+      ];
+    }
+    
     const entries = await dbAll(
       `SELECT 
         id,
@@ -200,9 +230,11 @@ app.get('/api/entries', async (req, res) => {
         profit,
         created_at
        FROM entries 
-       ORDER BY year DESC, month DESC, COALESCE(day, 1) DESC`
+       ${whereClause}
+       ORDER BY year DESC, month DESC, COALESCE(day, 1) DESC`,
+      params
     );
-    console.log(`Returning ${entries.length} entries`);
+    console.log(`Returning ${entries.length} entries with filter: ${filter || 'all'}`);
     res.json(entries);
   } catch (error) {
     console.error('Error fetching entries:', error);
@@ -317,16 +349,61 @@ app.get('/api/profit/monthly', async (req, res) => {
   }
 });
 
-// Get total profit
+// Get total profit with optional filter
 app.get('/api/profit/total', async (req, res) => {
   try {
-    const result = await dbGet(
-      `SELECT 
-        SUM(profit) as total_profit,
-        (SELECT suma_inceput FROM entries ORDER BY year ASC, month ASC, COALESCE(day, 1) ASC LIMIT 1) as total_start,
-        (SELECT suma_inceput FROM entries ORDER BY year ASC, month ASC, COALESCE(day, 1) ASC LIMIT 1) + SUM(profit) as total_end
-       FROM entries`
+    const { filter, startYear, startMonth, startDay, endYear, endMonth, endDay } = req.query;
+    
+    let whereClause = '';
+    let params = [];
+    
+    if (filter === 'current_month') {
+      const now = new Date();
+      const currentYear = now.getFullYear();
+      const currentMonth = now.getMonth() + 1;
+      whereClause = 'WHERE year = ? AND month = ?';
+      params = [currentYear, currentMonth];
+    } else if (filter === 'last_month') {
+      const now = new Date();
+      const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const lastYear = lastMonth.getFullYear();
+      const lastMonthNum = lastMonth.getMonth() + 1;
+      whereClause = 'WHERE year = ? AND month = ?';
+      params = [lastYear, lastMonthNum];
+    } else if (filter === 'custom' && startYear && startMonth && endYear && endMonth) {
+      whereClause = `WHERE (year > ? OR (year = ? AND month > ?) OR (year = ? AND month = ? AND COALESCE(day, 1) >= ?))
+                     AND (year < ? OR (year = ? AND month < ?) OR (year = ? AND month = ? AND COALESCE(day, 1) <= ?))`;
+      params = [
+        parseInt(startYear), parseInt(startYear), parseInt(startMonth),
+        parseInt(startYear), parseInt(startMonth), parseInt(startDay || 1),
+        parseInt(endYear), parseInt(endYear), parseInt(endMonth),
+        parseInt(endYear), parseInt(endMonth), parseInt(endDay || 31)
+      ];
+    }
+    
+    // Build query with filter
+    // First get the total profit
+    const profitResult = await dbGet(
+      `SELECT COALESCE(SUM(profit), 0) as total_profit FROM entries ${whereClause}`,
+      params.length > 0 ? params : []
     );
+    
+    // Get the first entry suma_inceput in the filtered range
+    const firstEntry = await dbGet(
+      `SELECT suma_inceput FROM entries ${whereClause} ORDER BY year ASC, month ASC, COALESCE(day, 1) ASC LIMIT 1`,
+      params.length > 0 ? params : []
+    );
+    
+    const totalStart = firstEntry ? parseFloat(firstEntry.suma_inceput || 0) : 0;
+    const totalProfit = parseFloat(profitResult?.total_profit || 0);
+    const totalEnd = totalStart + totalProfit;
+    
+    const result = {
+      total_profit: totalProfit,
+      total_start: totalStart,
+      total_end: totalEnd
+    };
+    
     res.json(result);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -336,6 +413,35 @@ app.get('/api/profit/total', async (req, res) => {
 // Export to Excel
 app.get('/api/export/excel', async (req, res) => {
   try {
+    const { filter, startYear, startMonth, startDay, endYear, endMonth, endDay } = req.query;
+    
+    let whereClause = '';
+    let params = [];
+    
+    if (filter === 'current_month') {
+      const now = new Date();
+      const currentYear = now.getFullYear();
+      const currentMonth = now.getMonth() + 1;
+      whereClause = 'WHERE year = ? AND month = ?';
+      params = [currentYear, currentMonth];
+    } else if (filter === 'last_month') {
+      const now = new Date();
+      const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const lastYear = lastMonth.getFullYear();
+      const lastMonthNum = lastMonth.getMonth() + 1;
+      whereClause = 'WHERE year = ? AND month = ?';
+      params = [lastYear, lastMonthNum];
+    } else if (filter === 'custom' && startYear && startMonth && endYear && endMonth) {
+      whereClause = `WHERE (year > ? OR (year = ? AND month > ?) OR (year = ? AND month = ? AND COALESCE(day, 1) >= ?))
+                     AND (year < ? OR (year = ? AND month < ?) OR (year = ? AND month = ? AND COALESCE(day, 1) <= ?))`;
+      params = [
+        parseInt(startYear), parseInt(startYear), parseInt(startMonth),
+        parseInt(startYear), parseInt(startMonth), parseInt(startDay || 1),
+        parseInt(endYear), parseInt(endYear), parseInt(endMonth),
+        parseInt(endYear), parseInt(endMonth), parseInt(endDay || 31)
+      ];
+    }
+    
     const entries = await dbAll(
       `SELECT 
         COALESCE(day, 1) as day,
@@ -345,7 +451,9 @@ app.get('/api/export/excel', async (req, res) => {
         suma_sfarsit,
         profit 
        FROM entries 
-       ORDER BY year, month, COALESCE(day, 1)`
+       ${whereClause}
+       ORDER BY year, month, COALESCE(day, 1)`,
+      params
     );
     
     const worksheet = XLSX.utils.json_to_sheet(entries.map(e => ({

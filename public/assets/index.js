@@ -150,6 +150,9 @@ function App() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [selectedDate, setSelectedDate] = useState(new Date());
+  const [filter, setFilter] = useState('all'); // 'all', 'current_month', 'last_month', 'custom'
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
   const [formData, setFormData] = useState({
     suma_inceput: '',
     suma_sfarsit: ''
@@ -162,23 +165,48 @@ function App() {
 
   useEffect(() => {
     fetchData();
-  }, []);
+  }, [filter, customStartDate, customEndDate]);
 
   const fetchData = async () => {
     try {
       setLoading(true);
+      
+      let url = `${API_URL}/entries?filter=${filter}`;
+      let statsUrl = `${API_URL}/profit/total?filter=${filter}`;
+      
+      if (filter === 'custom' && customStartDate && customEndDate) {
+        const start = new Date(customStartDate);
+        const end = new Date(customEndDate);
+        
+        url += `&startYear=${start.getFullYear()}&startMonth=${start.getMonth() + 1}&startDay=${start.getDate()}`;
+        url += `&endYear=${end.getFullYear()}&endMonth=${end.getMonth() + 1}&endDay=${end.getDate()}`;
+        
+        statsUrl += `&startYear=${start.getFullYear()}&startMonth=${start.getMonth() + 1}&startDay=${start.getDate()}`;
+        statsUrl += `&endYear=${end.getFullYear()}&endMonth=${end.getMonth() + 1}&endDay=${end.getDate()}`;
+      }
+      
       const [entriesRes, statsRes] = await Promise.all([
-        fetch(`${API_URL}/entries`),
-        fetch(`${API_URL}/profit/total`)
+        fetch(url),
+        fetch(statsUrl)
       ]);
+      
+      if (!entriesRes.ok || !statsRes.ok) {
+        throw new Error('Eroare la încărcarea datelor');
+      }
       
       const entriesData = await entriesRes.json();
       const statsData = await statsRes.json();
       
-      setEntries(entriesData);
-      setTotalStats(statsData || { total_profit: 0, total_start: 0, total_end: 0 });
+      // Ensure we have valid data
+      setEntries(Array.isArray(entriesData) ? entriesData : []);
+      setTotalStats({
+        total_profit: parseFloat(statsData?.total_profit || 0),
+        total_start: parseFloat(statsData?.total_start || 0),
+        total_end: parseFloat(statsData?.total_end || 0)
+      });
       setError('');
     } catch (err) {
+      console.error('Fetch error:', err);
       setError('Eroare la încărcarea datelor: ' + err.message);
     } finally {
       setLoading(false);
@@ -187,6 +215,14 @@ function App() {
 
   const handleDateChange = (date) => {
     setSelectedDate(date);
+  };
+
+  const handleFilterChange = (e) => {
+    setFilter(e.target.value);
+    if (e.target.value !== 'custom') {
+      setCustomStartDate('');
+      setCustomEndDate('');
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -218,13 +254,16 @@ function App() {
         throw new Error(errorData.error || 'Eroare la salvare');
       }
 
+      const savedEntry = await response.json();
       setSuccess('Intrare salvată cu succes!');
       setFormData({
         suma_inceput: '',
         suma_sfarsit: ''
       });
       setSelectedDate(new Date());
-      fetchData();
+      
+      // Refresh data immediately to update statistics
+      await fetchData();
       
       setTimeout(() => setSuccess(''), 3000);
     } catch (err) {
@@ -248,7 +287,8 @@ function App() {
       }
 
       setSuccess('Intrare ștearsă cu succes!');
-      fetchData();
+      // Refresh data immediately to update statistics
+      await fetchData();
       setTimeout(() => setSuccess(''), 3000);
     } catch (err) {
       setError(err.message);
@@ -257,7 +297,17 @@ function App() {
 
   const handleExport = async () => {
     try {
-      window.location.href = `${API_URL}/export/excel`;
+      let url = `${API_URL}/export/excel`;
+      if (filter !== 'all') {
+        url += `?filter=${filter}`;
+        if (filter === 'custom' && customStartDate && customEndDate) {
+          const start = new Date(customStartDate);
+          const end = new Date(customEndDate);
+          url += `&startYear=${start.getFullYear()}&startMonth=${start.getMonth() + 1}&startDay=${start.getDate()}`;
+          url += `&endYear=${end.getFullYear()}&endMonth=${end.getMonth() + 1}&endDay=${end.getDate()}`;
+        }
+      }
+      window.location.href = url;
     } catch (err) {
       setError('Eroare la export: ' + err.message);
     }
@@ -352,17 +402,52 @@ function App() {
         </div>
 
         <div className="entries-section">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '15px' }}>
             <h2>📊 Istoric Intrări</h2>
-            <button onClick={handleExport} className="btn btn-success">
-              Exportă Excel
-            </button>
+            <div style={{ display: 'flex', gap: '15px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <div className="form-group" style={{ margin: 0, minWidth: '200px' }}>
+                <select
+                  value={filter}
+                  onChange={handleFilterChange}
+                  style={{ padding: '10px', borderRadius: '8px', border: '2px solid #e0e0e0', fontSize: '14px' }}
+                >
+                  <option value="all">Toate înregistrările</option>
+                  <option value="current_month">Luna curentă</option>
+                  <option value="last_month">Luna trecută</option>
+                  <option value="custom">Interval custom</option>
+                </select>
+              </div>
+              
+              {filter === 'custom' && (
+                <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+                  <input
+                    type="date"
+                    value={customStartDate}
+                    onChange={(e) => setCustomStartDate(e.target.value)}
+                    style={{ padding: '10px', borderRadius: '8px', border: '2px solid #e0e0e0', fontSize: '14px' }}
+                    placeholder="De la"
+                  />
+                  <span>→</span>
+                  <input
+                    type="date"
+                    value={customEndDate}
+                    onChange={(e) => setCustomEndDate(e.target.value)}
+                    style={{ padding: '10px', borderRadius: '8px', border: '2px solid #e0e0e0', fontSize: '14px' }}
+                    placeholder="Până la"
+                  />
+                </div>
+              )}
+              
+              <button onClick={handleExport} className="btn btn-success">
+                Exportă Excel
+              </button>
+            </div>
           </div>
 
           {entries.length === 0 ? (
             <div className="empty-state">
               <h3>Nu există intrări</h3>
-              <p>Adaugă prima intrare folosind formularul de mai sus</p>
+              <p>Adaugă prima intrare folosind formularul de mai sus sau schimbă filtrul</p>
             </div>
           ) : (
             <div className="table-container">
